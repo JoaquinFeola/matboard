@@ -1,7 +1,12 @@
 import { Camera } from '../camera/Camera';
 import { History } from '../history/History';
 import { AddElements, RemoveElements, UpdateElements, type Command } from '../history/commands';
-import { InputController, type InputSettings, type InputTarget } from '../input/InputController';
+import {
+  InputController,
+  type InputSettings,
+  type InputTarget,
+  type ToolOverride,
+} from '../input/InputController';
 import { isEmpty, unionAll } from '../math/bounds';
 import type { Point } from '../math/vec';
 import { round } from '../math/vec';
@@ -69,6 +74,8 @@ export class Editor implements ToolHost, InputTarget {
   private readonly tools: Record<ToolId, Tool>;
   private activeTool: Tool;
   private gestureTool: Tool | null = null;
+  /** Herramienta temporal que el lápiz tiene en el aire (botón apretado sin apoyar). */
+  private hoverOverride: ToolOverride | null = null;
   private currentStyle: CurrentStyle = { color: INK, sizeKey: 'm' };
   private canvasTheme: CanvasTheme;
   private backgroundKind: BackgroundKind;
@@ -412,20 +419,28 @@ export class Editor implements ToolHost, InputTarget {
     return this.input;
   }
 
-  routeDown(pointer: ToolPointer, override: 'hand' | 'eraser' | null): void {
+  routeDown(pointer: ToolPointer, override: ToolOverride | null): void {
+    this.hoverOverride = null;
     this.lastPointer = pointer.world;
     this.gestureTool = override ? this.tools[override] : this.activeTool;
     this.gestureTool.pointerDown(pointer);
   }
 
-  routeMove(pointer: ToolPointer, isDown: boolean): void {
+  routeMove(pointer: ToolPointer, isDown: boolean, hoverOverride: ToolOverride | null = null): void {
     this.lastPointer = pointer.world;
-    const tool = isDown ? this.gestureTool : this.activeTool;
-    if (!isDown && this.controller?.isSpaceHeld) {
+    if (isDown) {
+      this.gestureTool?.pointerMove(pointer, true);
+      return;
+    }
+    if (this.controller?.isSpaceHeld) {
       this.setCursor('grab');
       return;
     }
-    tool?.pointerMove(pointer, isDown);
+    if (hoverOverride !== this.hoverOverride) {
+      this.hoverOverride = hoverOverride;
+      this.setCursor((hoverOverride ? this.tools[hoverOverride] : this.activeTool).cursor);
+    }
+    (hoverOverride ? this.tools[hoverOverride] : this.activeTool).pointerMove(pointer, false);
   }
 
   routeUp(pointer: ToolPointer): void {

@@ -10,13 +10,38 @@ export interface InputSettings {
   touchMode: TouchMode;
 }
 
+/** Herramienta temporal que reemplaza a la activa mientras dura un gesto. */
+export type ToolOverride = 'hand' | 'select';
+
+/**
+ * Botones del lápiz (bits de `PointerEvent.buttons` en Windows Ink): el lateral
+ * manda 2 y el segundo botón (o la goma) manda 32. Mientras se mantienen, la
+ * herramienta cambia; al soltarlos vuelve la activa, aun con la punta apoyada.
+ */
+const PEN_BUTTON_TOOLS: readonly { bit: number; tool: ToolOverride }[] = [
+  { bit: 2, tool: 'hand' },
+  { bit: 32, tool: 'select' },
+];
+const PEN_TIP = 1;
+const PEN_ERASER = 32;
+
+/** Qué quiere hacer el lápiz según sus botones: si toca la pantalla y con qué herramienta. */
+export function penIntent(buttons: number, pressure: number): { contact: boolean; tool: ToolOverride | null } {
+  // Con el botón 32 apretado Windows reporta la punta como "goma": sin el bit 1,
+  // así que el contacto se reconoce por la presión.
+  const contact = (buttons & PEN_TIP) !== 0 || ((buttons & PEN_ERASER) !== 0 && pressure > 0);
+  const tool = PEN_BUTTON_TOOLS.find((entry) => (buttons & entry.bit) !== 0)?.tool ?? null;
+  return { contact, tool };
+}
+
 /** A dónde va cada gesto. Lo implementa el Editor. */
 export interface InputTarget {
   readonly camera: Camera;
   inputSettings(): InputSettings;
-  /** Herramienta activa, o una temporal ('hand' con espacio/botón medio, 'eraser' con la goma del lápiz). */
-  routeDown(pointer: ToolPointer, override: 'hand' | 'eraser' | null): void;
-  routeMove(pointer: ToolPointer, isDown: boolean): void;
+  /** Herramienta activa, o una temporal ('hand' con espacio/botón medio/botón lateral, 'select' con el segundo botón). */
+  routeDown(pointer: ToolPointer, override: ToolOverride | null): void;
+  /** Sin apretar, `hoverOverride` es la herramienta que tomaría el gesto (para el cursor). */
+  routeMove(pointer: ToolPointer, isDown: boolean, hoverOverride?: ToolOverride | null): void;
   routeUp(pointer: ToolPointer): void;
   routeCancel(): void;
   routeDoubleClick(pointer: ToolPointer): void;
@@ -33,6 +58,8 @@ const PINCH_ZOOM_SPEED = 0.01;
 export class InputController {
   private rect: DOMRect;
   private activePointer: number | null = null;
+  /** Herramienta temporal del gesto del lápiz en curso (para detectar cuándo cambia). */
+  private penOverride: ToolOverride | null = null;
   private spaceHeld = false;
   private penActive = false;
   private readonly touches = new Map<number, Point>();
@@ -83,21 +110,27 @@ export class InputController {
   }
 
   private onPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'pen') {
+      e.preventDefault();
+      this.handlePen(e);
+      return;
+    }
     if (e.pointerType === 'touch' && this.handleTouchDown(e)) return;
     if (this.activePointer !== null) return;
-    if (e.button !== 0 && e.button !== 1 && e.button !== 5) return;
+    if (e.button !== 0 && e.button !== 1) return;
 
     this.activePointer = e.pointerId;
     this.capture(e.pointerId);
-    if (e.pointerType === 'pen') this.penActive = true;
-
-    const isPenEraser = e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) !== 0);
-    const override = e.button === 1 || this.spaceHeld ? 'hand' : isPenEraser ? 'eraser' : null;
+    const override = e.button === 1 || this.spaceHeld ? 'hand' : null;
     e.preventDefault();
     this.target.routeDown(this.toToolPointer(e), override);
   };
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (e.pointerType === 'pen') {
+      this.handlePen(e);
+      return;
+    }
     if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
       this.handleTouchMove(e);
       return;
@@ -108,13 +141,16 @@ export class InputController {
   };
 
   private onPointerUp = (e: PointerEvent): void => {
+    if (e.pointerType === 'pen') {
+      this.handlePen(e);
+      return;
+    }
     if (this.touches.delete(e.pointerId)) {
       this.pinch = null;
       if (this.activePointer !== e.pointerId) return;
     }
     if (this.activePointer !== e.pointerId) return;
     this.activePointer = null;
-    if (e.pointerType === 'pen') this.penActive = false;
     this.target.routeUp(this.toToolPointer(e));
   };
 
@@ -124,8 +160,51 @@ export class InputController {
     if (this.activePointer !== e.pointerId) return;
     this.activePointer = null;
     this.penActive = false;
+    this.penOverride = null;
     this.target.routeCancel();
   };
+
+  /**
+   * El lápiz se decide por sus botones en cada evento, no solo al apoyar: el
+   * navegador manda los cambios de botón con la punta apoyada como `pointermove`
+   * (y al botón lateral sin apoyar como `pointerdown`). Así, soltar el botón
+   * lateral a mitad de un paneo termina el paneo y empieza un trazo en ese punto.
+   */
+  private handlePen(e: PointerEvent): void {
+    if (this.activePointer !== null && this.activePointer !== e.pointerId) return;
+    const intent = penIntent(e.buttons, e.pressure);
+    const tool = this.spaceHeld ? 'hand' : intent.tool;
+    const pointer = this.toToolPointer(e);
+    const isDown = this.activePointer === e.pointerId;
+
+    if (!isDown) {
+      if (!intent.contact) {
+        this.target.routeMove(pointer, false, tool);
+        return;
+      }
+      this.activePointer = e.pointerId;
+      this.penActive = true;
+      this.penOverride = tool;
+      this.capture(e.pointerId);
+      this.target.routeDown(pointer, tool);
+      return;
+    }
+    if (!intent.contact) {
+      this.activePointer = null;
+      this.penActive = false;
+      this.penOverride = null;
+      this.target.routeUp(pointer);
+      return;
+    }
+    if (tool !== this.penOverride) {
+      // Cambió el botón con la punta apoyada: se cierra un gesto y se abre otro.
+      this.target.routeUp(pointer);
+      this.penOverride = tool;
+      this.target.routeDown(pointer, tool);
+      return;
+    }
+    this.target.routeMove(pointer, true);
+  }
 
   private onPointerLeave = (e: PointerEvent): void => {
     if (this.activePointer === null) this.target.routeMove(this.toToolPointer(e), false);

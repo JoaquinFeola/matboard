@@ -21,6 +21,7 @@
 | F-017 | Ahorro de memoria | Opción que arranca sin GPU (~101 MB vs ~179 MB); se aplica al reiniciar | S9 |
 | F-018 | Imágenes | Pegar o arrastrar; se guardan aparte, achicadas a 2048 px | S10 |
 | F-019 | Exportar PDF | PDF vectorial de una página, con o sin fondo, todo o selección | S10 |
+| F-020 | Botones del lápiz | Mantener el lateral = mano; el segundo = selección; al soltar vuelve la herramienta activa sin levantar la punta | U30 |
 
 ## Atajos
 | Tecla | Acción |
@@ -34,6 +35,8 @@
 | R / O / L / A | Rectángulo / Elipse / Línea / Flecha |
 | T | Texto |
 | Espacio (mantener) | Mano temporal |
+| Botón lateral del lápiz (mantener) | Mano temporal |
+| Segundo botón del lápiz (mantener) | Selección temporal |
 | Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z | Deshacer / Rehacer |
 | Supr / Backspace | Borrar selección |
 | Ctrl+A | Seleccionar todo |
