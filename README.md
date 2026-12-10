@@ -3,12 +3,23 @@
 Pizarra de estudio para Windows: pluma y lápiz con presión, formas, texto, fondos de cuaderno,
 y todo guardado en tu computadora.
 
-## Requisitos
+## Descargar
+Bajá el instalador de la [última versión](https://github.com/JoaquinFeola/matboard/releases/latest):
+- `Matboard_x.y.z_x64-setup.exe` — instalador recomendado
+- `Matboard_x.y.z_x64.msi` — para instalaciones administradas
+
+Cada push a `main` publica una versión nueva (`1.0.<n>`) con el workflow `.github/workflows/release.yml`.
+
+> El instalador no está firmado, así que Windows SmartScreen puede avisar: «Más información» → «Ejecutar de todas formas».
+
+## Desarrollo
+
+### Requisitos
 - Node 20+ y npm
 - Rust (stable) y las Build Tools de Visual Studio (C++)
 - WebView2 (viene con Windows 11)
 
-## Comandos
+### Comandos
 | Comando | Qué hace |
 |---|---|
 | `npm install` | Instala dependencias |

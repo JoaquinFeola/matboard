@@ -1,0 +1,98 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'Docs/**'
+      - 'Plan/**'
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: 1.0.${{ github.run_number }}
+  TAG: v1.0.${{ github.run_number }}
+  APP_NAME: Matboard
+
+jobs:
+  # 1. Release en borrador: no se ve publicamente hasta que haya instaladores.
+  create-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Crear release (borrador)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$TAG" \
+            --target "${{ github.sha }}" \
+            --title "$APP_NAME $VERSION" \
+            --generate-notes \
+            --draft
+
+  # 2. Compila los instaladores de Windows y los sube al borrador.
+  build-windows:
+    needs: create-release
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Instalar dependencias
+        run: bun install --frozen-lockfile
+
+      - name: Tests
+        run: bun run test
+
+      - name: Compilar instaladores
+        # La version se inyecta aca: el repo queda en 0.1.0 y no hace falta commitear nada.
+        run: bun tauri build --config "{\"version\":\"$VERSION\"}"
+
+      - name: Subir instaladores a la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          BUNDLE=src-tauri/target/release/bundle
+          mkdir -p out
+          cp "$BUNDLE"/nsis/*.exe "out/${APP_NAME}_${VERSION}_x64-setup.exe"
+          cp "$BUNDLE"/msi/*.msi  "out/${APP_NAME}_${VERSION}_x64.msi"
+          gh release upload "$TAG" out/* --clobber
+
+  # 3. Si todo salio bien, se publica. Si fallo el build, se borra el borrador.
+  publish:
+    needs: [create-release, build-windows]
+    if: always() && needs.create-release.result == 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publicar release
+        if: needs.build-windows.result == 'success'
+        run: gh release edit "$TAG" --draft=false --latest
+
+      - name: Borrar borrador fallido
+        if: needs.build-windows.result != 'success'
+        run: gh release delete "$TAG" --yes --cleanup-tag
